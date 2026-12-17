@@ -6,6 +6,37 @@ Aplicación web para consultar equipos tecnológicos de alquiler y comprobar có
 
 La aplicación está desplegada en Railway con PostgreSQL alojado en Neon.
 
+## Inicio rápido con Docker
+
+Necesitas Git, conexión a internet, los puertos 8000 y 5173 libres y Docker con Compose compatible con `up --wait --wait-timeout`. Inicia Docker Desktop con contenedores Linux o, en Linux, Docker Engine con el complemento Compose. PHP, Composer, Node.js y PostgreSQL se ejecutan en Docker.
+
+### Windows PowerShell 5.1 o PowerShell 7
+
+```powershell
+git clone https://github.com/ravitdev/leasein-equipment-finder.git
+cd leasein-equipment-finder
+.\scripts\setup.ps1
+```
+
+Si la política de ejecución bloquea el script, revisa su contenido y ejecuta `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1` desde la raíz. El cambio solo se aplica a ese proceso.
+
+### Linux y macOS
+
+```bash
+git clone https://github.com/ravitdev/leasein-equipment-finder.git
+cd leasein-equipment-finder
+bash scripts/setup.sh
+```
+
+El script prepara `.env`, construye la imagen PHP, instala las dependencias y espera a que PostgreSQL esté listo. Aplica las migraciones pendientes y carga los datos de demostración solo si la tabla está vacía. Al terminar comprueba Laravel, la API, `/up` y los recursos de Vite.
+
+Abre [http://localhost:8000](http://localhost:8000). En una instalación limpia verás **100 equipos**, con 10 en la primera página.
+
+- Para detener los servicios, ejecuta `docker compose down` desde la raíz.
+- Para volver a iniciarlos, ejecuta `docker compose up -d --wait`.
+
+Si se interrumpe la instalación, corrige el problema y repite el script. Conserva el archivo `.env` y solo genera `APP_KEY` si falta o está vacía. Si ya hay equipos, conserva los cambios y las bajas. Usa la configuración local de `.env.example` sin `DB_URL` ni caché de configuración de Laravel.
+
 ## Uso
 
 Copia una columna de Excel o escribe un código por línea y pulsa **Filtrar por códigos pegados**. Si pegas varias columnas, la aplicación rechaza el bloque para evitar ambigüedades.
@@ -46,9 +77,9 @@ El frontend comprueba que haya códigos válidos, su longitud y que el pegado co
 
 La API es de consulta y validación, sin autenticación. Usa datos ficticios en una demostración pública.
 
-## Instalación local
+## Instalación manual paso a paso
 
-Necesitas Git, conexión a internet, los puertos 8000 y 5173 libres y una versión de Docker Compose que admita `docker compose up --wait`. En Windows y macOS inicia Docker Desktop con contenedores Linux. En Linux también puedes usar Docker Engine con el complemento Compose. PHP, Composer 2, Node.js y PostgreSQL se ejecutan en los contenedores.
+Esta alternativa usa los mismos requisitos del [inicio rápido](#inicio-rápido-con-docker). Si ya ejecutaste el script correctamente, pasa a [uso diario](#uso-diario).
 
 ### 1. Clonar y preparar el entorno
 
@@ -77,7 +108,7 @@ Los valores de `.env.example` permiten iniciar el entorno sin editar credenciale
 
 ### 2. Construir la imagen e instalar dependencias
 
-Compose construye la imagen de PHP y descarga las imágenes de Node.js y PostgreSQL al usarlas por primera vez. Composer y npm instalan las versiones de los archivos de bloqueo.
+Compose construye la imagen de PHP y descarga las imágenes de Node.js y PostgreSQL al usarlas por primera vez. Composer y npm instalan las versiones de los archivos de bloqueo. Ejecuta `key:generate` solo si `APP_KEY` está vacía.
 
 ```powershell
 docker compose config --quiet
@@ -88,6 +119,8 @@ docker compose run --rm node npm ci
 ```
 
 ### 3. Crear las tablas, cargar los datos e iniciar
+
+Antes de migrar, confirma la conexión local de la tabla anterior y la ausencia de `DB_URL`. Ejecuta `db:seed` solo para cargar la demostración en una tabla vacía.
 
 ```powershell
 docker compose up -d --wait db
@@ -103,7 +136,7 @@ Abre [la aplicación local](http://localhost:8000). En una instalación nueva ve
 - Inicia con `docker compose up -d --wait` y consulta el estado con `docker compose ps`.
 - Reinicia los servicios con `docker compose restart`. Si cambiaste variables de entorno, vuelve a ejecutar `docker compose up -d --wait`.
 - Detén con `docker compose down`. Los volúmenes nombrados `postgres_data`, `vendor` y `node_modules` conservan la base y las dependencias. Evita `down -v` si necesitas conservar los datos.
-- Para una instalación existente, ejecuta `docker compose exec app php artisan migrate` y, si deseas los datos de ejemplo, `docker compose exec app php artisan db:seed`. El seeder inserta 100 equipos en una tabla vacía y omite los códigos existentes sin sobrescribirlos.
+- Para aplicar migraciones pendientes, ejecuta `docker compose exec app php artisan migrate`. El seeder manual omite los códigos existentes, pero puede reponer códigos eliminados.
 
 ### Pruebas
 
