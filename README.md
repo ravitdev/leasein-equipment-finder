@@ -1,6 +1,10 @@
 # leasein-equipment-finder
 
+[Abrir aplicación](https://leasein-equipment-finder-production.up.railway.app/) · [Consultar API de equipos](https://leasein-equipment-finder-production.up.railway.app/api/equipos) · [Comprobar estado del servicio](https://leasein-equipment-finder-production.up.railway.app/up)
+
 Aplicación web para consultar equipos tecnológicos de alquiler y comprobar códigos pegados desde Excel. Permite localizar equipos por fragmentos de código y detectar qué códigos completos faltan en el inventario.
+
+La aplicación está desplegada en Railway con PostgreSQL alojado en Neon.
 
 ## Uso
 
@@ -12,12 +16,12 @@ EQ001
 EQ999
 ```
 
-Con los datos de demostración, la tabla muestra **9 equipos** (EQ001 a EQ009). La API reconoce únicamente **EQ001** como código exacto. Puedes copiar EQ00 y EQ999 desde el resumen para revisarlos.
+Con los datos de demostración, la tabla muestra **9 equipos** (EQ001 a EQ009) porque sus códigos contienen `EQ00`. Solo **EQ001** existe como código completo. Por eso el resumen permite copiar `EQ00` y `EQ999` como códigos sin coincidencia exacta.
 
 - Se recortan los espacios exteriores, se ignoran líneas vacías y se convierten las cadenas a mayúsculas. Se conserva la primera aparición de cada código y se mantienen los ceros iniciales. La API exige cadenas no vacías de hasta 50 caracteres.
-- La tabla muestra equipos cuyo código contiene cualquiera de las entradas. Los filtros de código, cliente, tipo, estado y fecha se combinan entre sí y refinan la tabla sin alterar el resumen.
+- Los códigos pegados se combinan con **OR**. Basta con que el código del equipo contenga una de las entradas. Los filtros de código, cliente, tipo, estado y fecha se combinan con **AND**. Cada fila debe cumplir todos los filtros activos, sin alterar el resumen de validación.
 - Las fechas se muestran y filtran como `DD/MM/YYYY` y se ordenan cronológicamente. La tabla permite ordenar por columna y elegir 10, 25 o 50 filas por página.
-- Editar el texto o fallar una validación conserva la última búsqueda aplicada. **Limpiar filtros** restaura el inventario cargado.
+- La última búsqueda aplicada se conserva mientras editas el texto o si falla la validación. **Limpiar filtros** restaura el inventario cargado.
 
 ## Arquitectura y límites
 
@@ -32,35 +36,73 @@ Monolito Laravel 13 con PHP 8.4, Eloquent y PostgreSQL 17. Una vista Blade monta
 | `compose.yaml`, `Dockerfile` | Entorno de desarrollo |
 | `Dockerfile.production`, `docker/`, `railway.json` | Imagen de producción, Apache y predespliegue |
 
-El inventario se descarga al abrir o recargar la página y al reintentar una carga fallida. Los filtros, el ordenamiento y la paginación se ejecutan en memoria. Cada búsqueda válida envía solo un POST. El servidor consulta los códigos exactos en una única consulta parametrizada y conserva el orden de entrada dentro de cada grupo.
+### Filtrado local y validación en el servidor
 
-**Limitación conocida.** El coste de la carga inicial y el consumo de memoria crecen con el inventario. Si otro sistema modifica los datos, la validación puede reflejar cambios aún ausentes de la tabla. Recarga la página para actualizarla. La API es de consulta y validación, sin autenticación. Usa datos ficticios en una demostración pública.
+El contrato de la prueba requiere que `GET /api/equipos` devuelva todo el inventario. El navegador lo descarga al abrir o recargar la página y al reintentar una carga fallida. Para que la interacción sea inmediata, filtra por subcadena, ordena y pagina en memoria, sin nuevas consultas. La tabla considera todas las entradas normalizadas, incluso si no existen como códigos completos.
+
+El frontend comprueba que haya códigos válidos, su longitud y que el pegado corresponda a una columna. Cada búsqueda válida envía solo `POST /api/validar-equipos`. Laravel valida de forma independiente la estructura, los tipos y la longitud, normaliza los códigos y comprueba su existencia exacta en PostgreSQL mediante una única consulta parametrizada con `whereIn`. El resumen conserva el orden de entrada dentro de cada grupo.
+
+**Escalabilidad y vigencia de los datos.** Si otro sistema modifica el inventario, la validación exacta puede reflejar cambios aún ausentes de la tabla. Recarga la página para actualizarla. El coste de la descarga inicial y el uso de memoria crecen con el inventario. Para volúmenes mayores se podría ampliar el contrato de la API y trasladar el filtrado y la paginación al servidor.
+
+La API es de consulta y validación, sin autenticación. Usa datos ficticios en una demostración pública.
 
 ## Instalación local
 
-Requiere Git y Docker Desktop con contenedores Linux y Docker Compose, conexión a internet para la instalación y puertos 8000 y 5173 libres. Los comandos usan PowerShell. PHP, Composer, Node.js y PostgreSQL se ejecutan en Docker.
+Necesitas Git, conexión a internet, los puertos 8000 y 5173 libres y una versión de Docker Compose que admita `docker compose up --wait`. En Windows y macOS inicia Docker Desktop con contenedores Linux. En Linux también puedes usar Docker Engine con el complemento Compose. PHP, Composer 2, Node.js y PostgreSQL se ejecutan en los contenedores.
+
+### 1. Clonar y preparar el entorno
+
+Abre PowerShell en Windows o una terminal en Linux o macOS. Comprueba que `docker info` y `docker compose version` respondan y clona el repositorio:
 
 ```powershell
-git clone -b chore/production-setup https://github.com/ravitdev/leasein-equipment-finder.git
+git clone https://github.com/ravitdev/leasein-equipment-finder.git
 cd leasein-equipment-finder
-Copy-Item .env.example .env
+```
+
+En la raíz del proyecto, crea el archivo `.env` solo si aún no existe. Elige el comando de tu sistema. Los demás pasos son comunes a los tres sistemas.
+
+| Sistema | Comando |
+| --- | --- |
+| Windows PowerShell | `Copy-Item .env.example .env` |
+| Linux y macOS | `cp .env.example .env` |
+
+Los valores de `.env.example` permiten iniciar el entorno sin editar credenciales. Mantén `.env` fuera de Git.
+
+| Variables locales | Uso |
+| --- | --- |
+| `APP_ENV=local`, `APP_DEBUG=true`, `APP_URL=http://localhost:8000` | Entorno, diagnóstico local y dirección de la aplicación. |
+| `APP_KEY` | Clave de cifrado que se genera una sola vez en el siguiente paso. |
+| `DB_CONNECTION=pgsql`, `DB_HOST=db`, `DB_PORT=5432` | Conexión desde Laravel a PostgreSQL dentro de la red de Compose. |
+| `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Laravel y Compose comparten estos valores. PostgreSQL los usa al inicializar un volumen vacío. |
+
+### 2. Construir la imagen e instalar dependencias
+
+Compose construye la imagen de PHP y descarga las imágenes de Node.js y PostgreSQL al usarlas por primera vez. Composer y npm instalan las versiones de los archivos de bloqueo.
+
+```powershell
 docker compose config --quiet
 docker compose build app
 docker compose run --rm --no-deps app composer install --no-interaction
 docker compose run --rm --no-deps app php artisan key:generate
 docker compose run --rm node npm ci
+```
+
+### 3. Crear las tablas, cargar los datos e iniciar
+
+```powershell
 docker compose up -d --wait db
 docker compose run --rm --no-deps app php artisan migrate
 docker compose run --rm --no-deps app php artisan db:seed
 docker compose up -d --wait
 ```
 
-Tras integrar la rama en `main`, puedes clonar la rama principal omitiendo `-b chore/production-setup`. Abre [localhost:8000](http://localhost:8000). Vite sirve los recursos en el puerto 5173. PostgreSQL solo se expone en la red de Compose como `db:5432`.
+Abre [la aplicación local](http://localhost:8000). En una instalación nueva verás 100 equipos, con 10 filas en la primera página. [La API](http://localhost:8000/api/equipos) devuelve el arreglo completo y [el control de salud](http://localhost:8000/up) debe responder con HTTP 200. Vite sirve los recursos en el puerto 5173. PostgreSQL no publica su puerto en el equipo anfitrión.
 
 ### Uso diario
 
 - Inicia con `docker compose up -d --wait` y consulta el estado con `docker compose ps`.
-- Detén con `docker compose down`. Los volúmenes conservan PostgreSQL, `vendor` y `node_modules`.
+- Reinicia los servicios con `docker compose restart`. Si cambiaste variables de entorno, vuelve a ejecutar `docker compose up -d --wait`.
+- Detén con `docker compose down`. Los volúmenes nombrados `postgres_data`, `vendor` y `node_modules` conservan la base y las dependencias. Evita `down -v` si necesitas conservar los datos.
 - Para una instalación existente, ejecuta `docker compose exec app php artisan migrate` y, si deseas los datos de ejemplo, `docker compose exec app php artisan db:seed`. El seeder inserta 100 equipos en una tabla vacía y omite los códigos existentes sin sobrescribirlos.
 
 ### Pruebas
@@ -78,6 +120,19 @@ docker compose exec app php artisan test
 docker compose exec node node --test "tests/js/*.test.js"
 docker compose exec node npm run build
 ```
+
+### Solución de problemas
+
+| Síntoma | Qué comprobar |
+| --- | --- |
+| Docker no responde | Inicia Docker Desktop o el servicio de Docker Engine. Comprueba `docker info` antes de repetir el comando. |
+| Puerto 8000 o 5173 ocupado | Identifica el proceso con `Get-NetTCPConnection -LocalPort 8000,5173 -State Listen` en PowerShell o `lsof -nP -iTCP:8000 -iTCP:5173 -sTCP:LISTEN` en Linux o macOS. Libera el puerto solo si controlas el proceso. |
+| PostgreSQL aún no acepta conexiones | Ejecuta `docker compose up -d --wait db` y revisa `docker compose logs db`. Cuando esté disponible, repite la migración. Cambiar las variables de inicialización no actualiza un volumen existente. |
+| Falta `vendor/autoload.php` o un paquete de npm | Detén los servicios con `docker compose down`, repite el comando de `composer install` o `npm ci` del paso 2 y vuelve a iniciar. Conserva la clave existente. |
+| Falta la clave de Laravel | Comprueba que exista `.env`. Si `APP_KEY` está vacía, ejecuta el comando `key:generate` del paso 2 y reinicia `app`. |
+| Vite no carga la interfaz | Ejecuta `docker compose up -d node`, revisa `docker compose logs node` y comprueba que el puerto 5173 esté disponible. |
+| Falta `leasein_test` | Ejecuta el comando `createdb` de la sección de pruebas con `db` activo y vuelve a ejecutar PHPUnit. |
+| Cambió el Dockerfile de desarrollo | Reconstruye la imagen y levanta los servicios con `docker compose up -d --build --wait`. Si cambiaron los archivos de bloqueo, reinstala también las dependencias. |
 
 ## API REST
 
@@ -106,7 +161,7 @@ Respuesta HTTP 200 con los equipos de demostración:
 ## Despliegue manual en Railway con Neon
 
 1. Crea una base PostgreSQL 17 en Neon. Copia la URI directa de conexión del rol que podrá ejecutar migraciones. Usa el formato `postgresql://usuario:contraseña@host/base?sslmode=require` con los valores reales codificados para URL. Conserva el nombre completo del host. No pegues el comando `psql` ni comillas en la variable.
-2. Conecta el repositorio de GitHub a un servicio de Railway desde la raíz del proyecto. Selecciona una rama que incluya `railway.json` y `Dockerfile.production`. Genera el dominio público HTTPS y configura las variables antes de iniciar el despliegue.
+2. Conecta el repositorio de GitHub a Railway y selecciona `main` como rama de despliegue. Usa la raíz del proyecto, donde `railway.json` indica que la imagen se construye con `Dockerfile.production`. Genera el dominio público HTTPS y configura las variables antes de iniciar el despliegue.
 3. Genera una clave exclusiva para producción una sola vez desde la instalación local. Copia la salida completa, incluido el prefijo `base64:`, al campo privado `APP_KEY` en Railway. El comando solo muestra la clave y no modifica `.env`.
 
 ```powershell
