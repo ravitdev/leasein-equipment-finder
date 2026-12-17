@@ -1,0 +1,46 @@
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY vite.config.js ./
+COPY resources ./resources
+RUN npm run build
+
+FROM php:8.4-apache-bookworm AS php
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq-dev libpq5 \
+    && docker-php-ext-install pdo_pgsql \
+    && apt-get purge -y --auto-remove libpq-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+WORKDIR /var/www/html
+
+FROM php AS backend
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+RUN apt-get update && apt-get install -y --no-install-recommends unzip
+COPY composer.json composer.lock ./
+COPY app ./app
+COPY database ./database
+RUN composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-scripts --no-progress
+
+FROM php AS production
+ENV PORT=8080
+RUN a2enmod rewrite \
+    && echo 'Listen 0.0.0.0:${PORT}' > /etc/apache2/ports.conf
+COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf
+COPY --from=backend /var/www/html/ ./
+COPY --from=frontend /build/public/build ./public/build
+COPY public ./public
+COPY bootstrap ./bootstrap
+COPY config ./config
+COPY lang ./lang
+COPY resources/views ./resources/views
+COPY routes ./routes
+COPY artisan ./
+COPY docker/pre-deploy.sh ./docker/pre-deploy.sh
+RUN mkdir -p storage/app/private storage/app/public storage/framework/cache/data \
+        storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
+EXPOSE 8080
+CMD ["apache2-foreground"]
