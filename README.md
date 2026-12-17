@@ -2,7 +2,7 @@
 
 Aplicación web para consultar equipos tecnológicos de alquiler, filtrar por subcadena y validar por coincidencia exacta códigos pegados desde Excel.
 
-Esta etapa incluye el entorno local y una pantalla de prueba con Vue 3 y PrimeVue. Las consultas y validaciones aún no están implementadas.
+La API permite consultar equipos y validar códigos. La pantalla de Vue y PrimeVue sigue siendo provisional.
 
 ## Primera ejecución
 
@@ -17,6 +17,7 @@ docker compose run --rm --no-deps app php artisan key:generate
 docker compose run --rm node npm ci
 docker compose up -d --wait db
 docker compose run --rm --no-deps app php artisan migrate
+docker compose run --rm --no-deps app php artisan db:seed
 docker compose up -d --wait
 ```
 
@@ -32,14 +33,55 @@ El archivo `.env` es local. Genera la clave una sola vez. Los valores de Postgre
 
 El código se comparte con los contenedores. Las carpetas `vendor` y `node_modules` usan volúmenes Linux separados. Si cambian los archivos de bloqueo, repite los comandos de instalación de Composer y npm con los servicios detenidos.
 
-## Verificaciones
+## Datos de desarrollo
 
-Con los servicios activos, ejecuta cada comando desde la raíz.
+Para actualizar una instalación existente con los servicios activos, ejecuta desde la raíz:
 
 ```powershell
-docker compose exec app php artisan migrate:status
+docker compose exec app php artisan migrate
+docker compose exec app php artisan db:seed
+```
+
+El seeder carga 100 equipos ficticios en una tabla vacía. Al repetirlo conserva los códigos existentes y sus datos.
+
+## Pruebas y verificaciones
+
+Con los servicios activos, crea la base exclusiva de PHPUnit una sola vez por volumen, incluso si PostgreSQL ya estaba inicializado. Este comando usa el usuario de `.env.example`.
+
+```powershell
+docker compose exec db createdb -U leasein leasein_test
+```
+
+Las pruebas de la API verifican la conexión a `leasein_test` antes de reconstruir su esquema. Crean sus propios datos sin ejecutar el seeder.
+
+```powershell
 docker compose exec app php artisan test
+docker compose exec app php artisan migrate:status
 docker compose exec node npm run build
 ```
 
-Las pruebas iniciales no consultan datos. PHPUnit tiene reservada la configuración de PostgreSQL para `leasein_test`, una base independiente que aún no se crea.
+## API
+
+### GET /api/equipos
+
+Devuelve todos los equipos ordenados por código ascendente (HTTP 200), o `[]` si la tabla está vacía. Ejemplo con un registro:
+
+```json
+[{"id":1,"codigo":"EQ001","tipo":"Laptop","cliente":null,"estado":"Disponible","fecha_entrega":null}]
+```
+
+### POST /api/validar-equipos
+
+Envía un cuerpo `application/json` con una lista no vacía de cadenas de hasta 50 caracteres. Los valores vacíos, incluidos los que solo contienen espacios, y los tipos inválidos generan un HTTP 422 con errores en español.
+
+```json
+{"codigos":[" eq001 ","EQ00","EQ002","EQ001","EQ999"]}
+```
+
+Respuesta HTTP 200 con los datos de demostración:
+
+```json
+{"encontrados":["EQ001","EQ002"],"no_encontrados":["EQ00","EQ999"]}
+```
+
+La existencia exige coincidencia exacta. Por decisión de esta solución, se recortan los espacios exteriores, se convierte a mayúsculas y se eliminan duplicados conservando el orden de la primera aparición en cada grupo. El filtro por subcadena corresponde a la interfaz.
