@@ -1,13 +1,14 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { parseCodes, pasteText } from '../utils/equipmentCodes'
+import { hasPendingChanges, parseCodes, pasteText } from '../utils/equipmentCodes'
 import Icon from './Icon.vue'
 
-defineProps({ busy: Boolean, disabled: Boolean })
+const props = defineProps({ busy: Boolean, disabled: Boolean, appliedCodes: Array })
 const emit = defineEmits(['apply', 'edit', 'clear'])
 const text = ref('')
 const warning = ref('')
 const parsed = computed(() => parseCodes(text.value))
+const dirty = computed(() => hasPendingChanges(parsed.value.codes, props.appliedCodes))
 
 function edit(value) {
     text.value = value
@@ -68,5 +69,8 @@ function submit() {
             </p>
         </div>
         <p v-if="warning" class="error" role="alert">{{ warning }}</p>
+        <p v-if="dirty" class="pending-note" role="status">
+            Has modificado los códigos. Pulsa «Filtrar por códigos pegados» para actualizar los resultados.
+        </p>
     </form>
 </template>

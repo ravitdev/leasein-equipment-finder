@@ -15,8 +15,12 @@ async function request(url, options = {}) {
     return response.json()
 }
 
-export function getEquipment() {
-    return request('/api/equipos')
+export function getEquipment(signal) {
+    return request('/api/equipos', { signal, cache: 'no-store' })
+}
+
+export function searchEquipment(codes, signal) {
+    return Promise.all([getEquipment(signal), validateCodes(codes, signal)])
 }
 
 export function validateCodes(codes, signal) {

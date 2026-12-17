@@ -4,6 +4,10 @@ export function parseCodes(text) {
     return { codes, duplicates: lines.length - codes.length }
 }
 
+export function hasPendingChanges(codes, applied) {
+    return !!applied && (codes.length !== applied.length || codes.some((code, i) => code !== applied[i]))
+}
+
 export function pasteText(value, start, end, block) {
     const append = start === end && end === value.length && value && !/[\r\n]$/.test(value)
     return append && block && !/^[\r\n]/.test(block) ? '\n' + block : block
