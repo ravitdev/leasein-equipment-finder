@@ -2,7 +2,13 @@
 
 Aplicación web para consultar equipos tecnológicos de alquiler, filtrar por subcadena y validar por coincidencia exacta códigos pegados desde Excel.
 
-La API permite consultar equipos y validar códigos. La pantalla de Vue y PrimeVue sigue siendo provisional.
+Escribe un código por línea o pega una columna de Excel y pulsa **Filtrar por códigos pegados**. La tabla muestra los equipos cuyo código contiene al menos una de las entradas. Puedes combinar filtros de columna, ordenar, paginar y copiar los códigos sin coincidencia exacta.
+
+## Consulta y actualización del inventario
+
+Para evitar descargar todo el inventario en cada búsqueda, la aplicación consulta `GET /api/equipos` al abrir o recargar la página y al reintentar una carga fallida. Los filtros visuales, el ordenamiento, la paginación y la limpieza se ejecutan en memoria. Cada búsqueda válida solo envía `POST /api/validar-equipos` para validar la existencia exacta. La tabla y el resumen conservan la última búsqueda aplicada mientras editas los códigos o si falla la validación.
+
+**Limitación conocida.** Si otro sistema modifica el inventario, la validación puede reflejar cambios que aún no aparecen en la tabla. Recarga la página para actualizarla.
 
 ## Primera ejecución
 
@@ -21,7 +27,7 @@ docker compose run --rm --no-deps app php artisan db:seed
 docker compose up -d --wait
 ```
 
-Abre [http://localhost:8000](http://localhost:8000). Al pulsar el botón, el contador debe aumentar. Vite sirve los recursos en el puerto 5173 y actualiza Vue al guardar cambios.
+Abre [http://localhost:8000](http://localhost:8000). Vite sirve los recursos en el puerto 5173 y actualiza Vue al guardar cambios.
 
 El archivo `.env` es local. Genera la clave una sola vez. Los valores de PostgreSQL son de desarrollo y se usan al inicializar el volumen. Laravel se conecta a `db:5432` por la red de Compose. La base de datos no publica puertos en Windows.
 
@@ -56,6 +62,7 @@ Las pruebas de la API verifican la conexión a `leasein_test` antes de reconstru
 
 ```powershell
 docker compose exec app php artisan test
+docker compose exec node node --test "tests/js/*.test.js"
 docker compose exec app php artisan migrate:status
 docker compose exec node npm run build
 ```
