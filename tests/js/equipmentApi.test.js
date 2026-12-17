@@ -1,41 +1,75 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { getEquipment, searchEquipment, validateCodes } from '../../resources/js/services/equipmentApi.js'
+import { getEquipment, validateCodes } from '../../resources/js/services/equipmentApi.js'
+import { useEquipmentSearch } from '../../resources/js/composables/useEquipmentSearch.js'
 
-test('refresh inventory for every validation, even for identical codes', async t => {
-    let version = 0
-    const result = { encontrados: ['EQ001'], no_encontrados: [] }
-    t.mock.method(globalThis, 'fetch', async url => Response.json(
-        url === '/api/equipos' ? [{ codigo: 'EQ001', cliente: String(++version) }] : result
-    ))
+const inventory = [{ codigo: 'EQ001' }, { codigo: 'MON001' }]
+const result = { encontrados: [], no_encontrados: ['EQ00'] }
 
-    for (const client of ['1', '2']) {
-        const [inventory, validation] = await searchEquipment(['EQ001'])
-        assert.equal(inventory[0].cliente, client)
-        assert.deepEqual(validation, result)
-    }
-})
-
-test('start both requests concurrently and cancel them with one signal', async t => {
-    const controller = new AbortController()
+test('load once, validate only by POST and clear locally', async t => {
     const calls = []
-    t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise((resolve, reject) => {
-        calls.push(url)
-        assert.equal(signal, controller.signal)
-        signal.addEventListener('abort', () => reject(signal.reason))
-    }))
-    const pending = searchEquipment(['EQ001'], controller.signal)
-    assert.deepEqual(calls, ['/api/equipos', '/api/validar-equipos'])
-    controller.abort()
-    await assert.rejects(pending, { name: 'AbortError' })
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        calls.push([options.method ?? 'GET', url])
+        return Response.json(url === '/api/equipos' ? inventory : result)
+    })
+    const search = useEquipmentSearch()
+    await search.load()
+    assert.deepEqual(search.filtered.value, inventory)
+    await search.apply(['EQ00'])
+    assert.deepEqual(search.filtered.value, [inventory[0]])
+    await search.apply(['EQ00'])
+    search.clearFilters()
+    assert.deepEqual(search.filtered.value, inventory)
+    assert.equal(search.validation.value, null)
+    assert.deepEqual(calls, [
+        ['GET', '/api/equipos'],
+        ['POST', '/api/validar-equipos'],
+        ['POST', '/api/validar-equipos'],
+    ])
 })
 
-test('reject partial results when a request fails', async t => {
-    t.mock.method(globalThis, 'fetch', async url => {
-        if (url === '/api/validar-equipos') throw new TypeError('offline')
-        return Response.json([])
+test('retry a failed initial load before allowing validation', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(inventory))
+    fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+    const search = useEquipmentSearch()
+    await search.load()
+    assert.match(search.loadError.value, /503/)
+    await search.apply(['EQ00'])
+    await search.load()
+    assert.equal(search.loadError.value, '')
+    assert.deepEqual(search.filtered.value, inventory)
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/equipos', '/api/equipos'])
+})
+
+test('keep the applied search on failure and ignore a late cancelled response', async t => {
+    const delayed = Promise.withResolvers()
+    let signal
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (url === '/api/equipos') return Response.json(inventory)
+        const [code] = JSON.parse(options.body).codigos
+        if (code === 'EQ00') return Response.json(result)
+        if (code === 'MON001') throw new TypeError('offline')
+        signal = options.signal
+        return delayed.promise
     })
-    await assert.rejects(searchEquipment(['EQ001']), /offline/)
+
+    const search = useEquipmentSearch()
+    await search.load()
+    await search.apply(['EQ00'])
+    const previous = search.validation.value
+    await search.apply(['MON001'])
+    assert.match(search.validationError.value, /No se actualizaron/)
+    assert.equal(search.validation.value, previous)
+    assert.deepEqual(search.filtered.value, [inventory[0]])
+
+    const pending = search.apply(['EQ999'])
+    search.cancelSearch()
+    assert.ok(signal.aborted)
+    delayed.resolve(Response.json({ encontrados: [], no_encontrados: ['EQ999'] }))
+    await pending
+    assert.equal(search.validation.value, previous)
+    assert.equal(search.pending.value, null)
+    assert.equal(search.validationError.value, '')
 })
 
 test('send codes as strings and expose the validation message on HTTP 422', async t => {
