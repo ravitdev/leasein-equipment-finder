@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { matchesCode, parseCodes, pasteText } from '../../resources/js/utils/equipmentCodes.js'
+import { hasPendingChanges, matchesCode, parseCodes, pasteText } from '../../resources/js/utils/equipmentCodes.js'
+
+test('detect edits only after applying a search and ignore equivalent input', () => {
+    const applied = ['EQ00', 'EQ001', 'EQ09']
+    assert.equal(hasPendingChanges(applied, undefined), false)
+    assert.equal(hasPendingChanges([], applied), true)
+    assert.equal(hasPendingChanges(['EQ00', 'EQ001', 'EQ99'], applied), true)
+    const restored = parseCodes(' eq00 \r\neq001\nEQ09\n EQ001 ').codes
+    assert.equal(hasPendingChanges(restored, applied), false)
+})
 
 test('normalize line endings, case, spaces and duplicates in first-seen order', () => {
     assert.deepEqual(parseCodes(' eq-a12 \r\n\r001\neq-A12\n  \r1\n001'), {
